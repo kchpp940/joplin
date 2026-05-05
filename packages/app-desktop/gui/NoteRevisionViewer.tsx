@@ -15,8 +15,6 @@ import { AppState } from '../app.reducer';
 const urlUtils = require('@joplin/lib/urlUtils');
 const ReactTooltip = require('react-tooltip');
 const { connect } = require('react-redux');
-import shared from '@joplin/lib/components/shared/note-screen-shared';
-import getHelpMessage from '@joplin/lib/components/shared/NoteRevisionViewer/getHelpMessage';
 import shim, { MessageBoxType } from '@joplin/lib/shim';
 import { RefObject, useCallback, useRef, useState } from 'react';
 import useQueuedAsyncEffect from '@joplin/lib/hooks/useQueuedAsyncEffect';
@@ -24,9 +22,16 @@ import useMarkupToHtml from './hooks/useMarkupToHtml';
 import useAsyncEffect from '@joplin/lib/hooks/useAsyncEffect';
 import { ScrollbarSize } from '@joplin/lib/models/settings/builtInMetadata';
 import { focus } from '@joplin/lib/utils/focusHandler';
-import useDeleteHistoryClick from '@joplin/lib/components/shared/NoteRevisionViewer/useDeleteHistoryClick';
+import {
+	useRevisionNote,
+	uiDisplayOrder,
+	getLatestRevId,
+	useDeleteHistoryClick,
+	getHelpMessage,
+} from '@joplin/lib/components/shared/NoteRevisionViewer';
 import { getGlobalSettings } from '@joplin/renderer/types';
 import Setting from '@joplin/lib/models/Setting';
+import attachedResources from '@joplin/lib/utils/attachedResources';
 
 interface Props {
 	themeId: number;
@@ -38,18 +43,15 @@ interface Props {
 	showNoteLinkIcon: boolean;
 }
 
-const useNoteContent = (
+const useRevisionHtml = (
 	viewerRef: RefObject<NoteViewerControl>,
-	currentRevId: string,
-	revisions: RevisionEntity[],
+	note: NoteEntity | null,
 	themeId: number,
 	customCss: string,
 	scrollbarSize: ScrollbarSize,
 	fontFamily: string,
 	showNoteLinkIcon: boolean,
 ) => {
-	const [note, setNote] = useState<NoteEntity>(null);
-
 	const markupToHtml = useMarkupToHtml({
 		themeId,
 		customCss,
@@ -59,22 +61,18 @@ const useNoteContent = (
 		baseFontFamily: fontFamily,
 	});
 
-	useAsyncEffect(async (event) => {
-		if (!revisions.length || !currentRevId) {
-			setNote(null);
-		} else {
-			const revIndex = BaseModel.modelIndexById(revisions, currentRevId);
-			const note = await RevisionService.instance().revisionNote(revisions, revIndex);
-			if (!note || event.cancelled) return;
-			setNote(note);
-		}
-	}, [revisions, currentRevId, themeId, customCss, viewerRef]);
-
 	useQueuedAsyncEffect(async () => {
-		const noteBody = note?.body ?? _('This note has no history');
-		const markupLanguage = note?.markup_language ?? MarkupLanguage.Markdown;
+		if (!note) {
+			return;
+		}
+
+		const noteBody = note.body ?? _('This note has no history');
+		const markupLanguage = note.markup_language ?? MarkupLanguage.Markdown;
+
+		const resources = await attachedResources(noteBody);
+
 		const result = await markupToHtml(markupLanguage, noteBody, {
-			resources: await shared.attachedResources(noteBody),
+			resources,
 			whiteBackgroundNoteRendering: markupLanguage === MarkupLanguage.Html,
 			globalSettings: getGlobalSettings(Setting),
 			showNoteLinkIcon,
@@ -84,8 +82,6 @@ const useNoteContent = (
 			pluginAssets: result.pluginAssets,
 		});
 	}, [note, viewerRef, markupToHtml, showNoteLinkIcon]);
-
-	return note;
 };
 
 const NoteRevisionViewerComponent: React.FC<Props> = ({ themeId, noteId, onBack, customCss, scrollbarSize, fontFamily, showNoteLinkIcon }) => {
@@ -98,17 +94,20 @@ const NoteRevisionViewerComponent: React.FC<Props> = ({ themeId, noteId, onBack,
 	const [restoring, setRestoring] = useState(false);
 	const [deleting, setDeleting] = useState(false);
 
-	const note = useNoteContent(
-		viewerRef, currentRevId, revisions, themeId, customCss, scrollbarSize, fontFamily, showNoteLinkIcon,
+	const { note } = useRevisionNote(revisions, currentRevId);
+
+	useRevisionHtml(
+		viewerRef, note, themeId, customCss, scrollbarSize, fontFamily, showNoteLinkIcon,
 	);
 
 	const viewer_domReady = useCallback(async () => {
 		// this.viewerRef_.current.openDevTools();
 
-		const revisions = await Revision.allByType(BaseModel.TYPE_NOTE, noteId);
+		const loadedRevisions = await Revision.allByType(BaseModel.TYPE_NOTE, noteId);
+		setRevisions(loadedRevisions);
 
-		setRevisions(revisions);
-		setCurrentRevId(revisions.length ? revisions[revisions.length - 1].id : '');
+		const latestRevId = getLatestRevId(loadedRevisions);
+		setCurrentRevId(latestRevId);
 	}, [noteId]);
 
 	const importButton_onClick = useCallback(async () => {
@@ -178,11 +177,9 @@ const NoteRevisionViewerComponent: React.FC<Props> = ({ themeId, noteId, onBack,
 	const theme = themeStyle(themeId);
 
 	const revisionListItems = [];
-	const revs = revisions.slice().reverse();
-	for (let i = 0; i < revs.length; i++) {
-		const rev = revs[i];
+	const revsInUiOrder = uiDisplayOrder(revisions);
+	for (const rev of revsInUiOrder) {
 		const stats = Revision.revisionPatchStatsText(rev);
-
 		revisionListItems.push(
 			<option key={rev.id} value={rev.id}>
 				{`${time.formatMsToLocal(rev.item_updated_time)} (${stats})`}
