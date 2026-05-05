@@ -15,13 +15,6 @@ import { AppState } from '../app.reducer';
 const urlUtils = require('@joplin/lib/urlUtils');
 const ReactTooltip = require('react-tooltip');
 const { connect } = require('react-redux');
-import shim, { MessageBoxType } from '@joplin/lib/shim';
-import { RefObject, useCallback, useRef, useState } from 'react';
-import useQueuedAsyncEffect from '@joplin/lib/hooks/useQueuedAsyncEffect';
-import useMarkupToHtml from './hooks/useMarkupToHtml';
-import useAsyncEffect from '@joplin/lib/hooks/useAsyncEffect';
-import { ScrollbarSize } from '@joplin/lib/models/settings/builtInMetadata';
-import { focus } from '@joplin/lib/utils/focusHandler';
 import {
 	useRevisionNote,
 	uiDisplayOrder,
@@ -29,6 +22,12 @@ import {
 	useDeleteHistoryClick,
 	getHelpMessage,
 } from '@joplin/lib/components/shared/NoteRevisionViewer';
+import shim, { MessageBoxType } from '@joplin/lib/shim';
+import { RefObject, useCallback, useRef, useState } from 'react';
+import useQueuedAsyncEffect from '@joplin/lib/hooks/useQueuedAsyncEffect';
+import useMarkupToHtml from './hooks/useMarkupToHtml';
+import { ScrollbarSize } from '@joplin/lib/models/settings/builtInMetadata';
+import { focus } from '@joplin/lib/utils/focusHandler';
 import { getGlobalSettings } from '@joplin/renderer/types';
 import Setting from '@joplin/lib/models/Setting';
 import attachedResources from '@joplin/lib/utils/attachedResources';
@@ -180,6 +179,7 @@ const NoteRevisionViewerComponent: React.FC<Props> = ({ themeId, noteId, onBack,
 	const revsInUiOrder = uiDisplayOrder(revisions);
 	for (const rev of revsInUiOrder) {
 		const stats = Revision.revisionPatchStatsText(rev);
+
 		revisionListItems.push(
 			<option key={rev.id} value={rev.id}>
 				{`${time.formatMsToLocal(rev.item_updated_time)} (${stats})`}
