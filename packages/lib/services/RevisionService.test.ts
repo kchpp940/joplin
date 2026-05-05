@@ -804,4 +804,74 @@ describe('services/RevisionService', () => {
 		expect(revisions[1].body_diff).toBe('[{"diffs":[[0,"ABC"],[1,"DE"]],"start1":0,"start2":0,"length1":3,"length2":5}]');
 	});
 
+	describe('note history viewing flow - high risk regression tests', () => {
+		it('should map currentRevId to correct data index via BaseModel.modelIndexById and restore correct note', async () => {
+			const service = new RevisionService();
+			const note = await Note.save({ title: 'Initial', body: 'Initial body' });
+
+			const revisionsData = [];
+			for (let i = 1; i <= 4; i++) {
+				jest.advanceTimersByTime(100);
+				const title = `Title Rev ${i}`;
+				const body = `Body content revision ${i}`;
+				await Note.save({ id: note.id, title, body });
+				await service.collectRevisions();
+				revisionsData.push({ title, body });
+			}
+
+			const revisions = await Revision.allByType(BaseModel.TYPE_NOTE, note.id);
+			expect(revisions.length).toBe(4);
+
+			for (let i = 0; i < revisions.length; i++) {
+				const currentRevId = revisions[i].id;
+				const revIndex = BaseModel.modelIndexById(revisions, currentRevId);
+
+				expect(revIndex).toBe(i);
+
+				const restoredNote = await service.revisionNote(revisions, revIndex);
+				expect(restoredNote.title).toBe(revisionsData[i].title);
+				expect(restoredNote.body).toBe(revisionsData[i].body);
+			}
+		});
+
+		it('should restore newest revision when selecting last item (simulating dropdown default selection)', async () => {
+			const service = new RevisionService();
+			const note = await Note.save({ title: 'Old', body: 'Old body' });
+
+			jest.advanceTimersByTime(100);
+			await Note.save({ id: note.id, title: 'Middle', body: 'Middle body' });
+			await service.collectRevisions();
+
+			jest.advanceTimersByTime(100);
+			await Note.save({ id: note.id, title: 'Newest', body: 'Newest body' });
+			await service.collectRevisions();
+
+			const revisions = await Revision.allByType(BaseModel.TYPE_NOTE, note.id);
+			expect(revisions.length).toBe(2);
+
+			const newestRevId = revisions[revisions.length - 1].id;
+			const revIndex = BaseModel.modelIndexById(revisions, newestRevId);
+
+			expect(revIndex).toBe(revisions.length - 1);
+
+			const restoredNote = await service.revisionNote(revisions, revIndex);
+			expect(restoredNote.title).toBe('Newest');
+			expect(restoredNote.body).toBe('Newest body');
+		});
+
+		it('should handle revisionNote index boundary conditions', async () => {
+			const service = new RevisionService();
+			const note = await Note.save({ title: 'Test', body: 'Test body' });
+
+			jest.advanceTimersByTime(100);
+			await Note.save({ id: note.id, title: 'Test 2', body: 'Test body 2' });
+			await service.collectRevisions();
+
+			const revisions = await Revision.allByType(BaseModel.TYPE_NOTE, note.id);
+
+			await expect(service.revisionNote(revisions, -1)).rejects.toThrow('Invalid revision index');
+			await expect(service.revisionNote(revisions, revisions.length)).rejects.toThrow('Invalid revision index');
+		});
+	});
+
 });

@@ -3,6 +3,7 @@ import Note from '../models/Note';
 import Revision, { ObjectPatch } from '../models/Revision';
 import { NoteEntity, RevisionEntity } from '../services/database/types';
 import BaseModel from '../BaseModel';
+import RevisionService from '../services/RevisionService';
 
 const oneDayMs = 24 * 60 * 60 * 1000;
 const halfDayMs = 12 * 60 * 60 * 1000;
@@ -362,5 +363,62 @@ describe('models/Revision', () => {
 		const remainingRevs = await Revision.allByType(BaseModel.TYPE_NOTE, note.id);
 		expect(remainingRevs.length).toBe(3);
 	}));
+
+	describe('allByType ordering - high risk regression tests', () => {
+		it('should return revisions in ASC order by item_updated_time', async () => {
+			const service = new RevisionService();
+			const note = await Note.save({ title: 'v1', body: 'body v1' });
+
+			jest.advanceTimersByTime(1000);
+			await Note.save({ id: note.id, title: 'v2', body: 'body v2' });
+			await service.collectRevisions();
+
+			jest.advanceTimersByTime(1000);
+			await Note.save({ id: note.id, title: 'v3', body: 'body v3' });
+			await service.collectRevisions();
+
+			jest.advanceTimersByTime(1000);
+			await Note.save({ id: note.id, title: 'v4', body: 'body v4' });
+			await service.collectRevisions();
+
+			const revisions = await Revision.allByType(BaseModel.TYPE_NOTE, note.id);
+			expect(revisions.length).toBeGreaterThanOrEqual(3);
+
+			for (let i = 1; i < revisions.length; i++) {
+				expect(revisions[i].item_updated_time).toBeGreaterThanOrEqual(revisions[i - 1].item_updated_time);
+			}
+
+			const revNote1 = await service.revisionNote(revisions, 0);
+			expect(revNote1.title).toBe('v2');
+
+			const revNote2 = await service.revisionNote(revisions, 1);
+			expect(revNote2.title).toBe('v3');
+
+			const revNote3 = await service.revisionNote(revisions, revisions.length - 1);
+			expect(revNote3.title).toBe('v4');
+		});
+
+		it('should have oldest revision at index 0 and newest at last index', async () => {
+			const service = new RevisionService();
+			const note = await Note.save({ title: 'initial', body: 'initial body' });
+
+			const expectedTitles: string[] = [];
+			for (let i = 1; i <= 5; i++) {
+				jest.advanceTimersByTime(100);
+				const title = `revision-${i}`;
+				expectedTitles.push(title);
+				await Note.save({ id: note.id, title, body: `body-${i}` });
+				await service.collectRevisions();
+			}
+
+			const revisions = await Revision.allByType(BaseModel.TYPE_NOTE, note.id);
+			expect(revisions.length).toBe(expectedTitles.length);
+
+			for (let i = 0; i < revisions.length; i++) {
+				const revNote = await service.revisionNote(revisions, i);
+				expect(revNote.title).toBe(expectedTitles[i]);
+			}
+		});
+	});
 
 });

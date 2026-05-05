@@ -649,4 +649,91 @@ describe('models/Note', () => {
 		const revisionsCountAfter = await Revision.countRevisions(Note.modelType(), note.id);
 		expect(revisionsCountAfter).toBe(1);
 	}));
+
+	describe('note history resource reference parsing - high risk regression tests', () => {
+		it('should parse :/resourceId references from restored revision note body using linkedItemIdsByType', async () => {
+			const service = new RevisionService();
+			const folder = await Folder.save({ title: 'folder' });
+
+			const resource1 = await shim.createResourceFromPath(`${supportDir}/photo.jpg`);
+			const resource2 = await shim.createResourceFromPath(`${supportDir}/photo.jpg`);
+
+			const initialBody = 'Initial note body';
+			const note = await Note.save({ title: 'note with resources', body: initialBody, parent_id: folder.id });
+
+			const bodyWithResources = `Here is an image ![](:/${resource1.id}) and another resource [doc](:/${resource2.id})`;
+			await Note.save({ id: note.id, body: bodyWithResources });
+			await service.collectRevisions();
+
+			const bodyWithMore = `${bodyWithResources}\n\nMore content`;
+			await Note.save({ id: note.id, body: bodyWithMore });
+			await service.collectRevisions();
+
+			const revisions = await Revision.allByType(BaseModel.TYPE_NOTE, note.id);
+			expect(revisions.length).toBeGreaterThanOrEqual(1);
+
+			for (let i = 0; i < revisions.length; i++) {
+				const revNote = await service.revisionNote(revisions, i);
+
+				const linkedResourceIds = await Note.linkedResourceIds(revNote.body);
+
+				if (revNote.body.includes(resource1.id)) {
+					expect(linkedResourceIds).toContain(resource1.id);
+				}
+				if (revNote.body.includes(resource2.id)) {
+					expect(linkedResourceIds).toContain(resource2.id);
+				}
+			}
+		});
+
+		it('should parse :/resourceId in HTML img/a tags from restored revision body', async () => {
+			const service = new RevisionService();
+			const folder = await Folder.save({ title: 'folder' });
+
+			const resource1 = await shim.createResourceFromPath(`${supportDir}/photo.jpg`);
+			const resource2 = await shim.createResourceFromPath(`${supportDir}/welcome.pdf`);
+
+			const note = await Note.save({ title: 'note with html resources', body: 'initial', parent_id: folder.id });
+
+			const bodyWithHtmlResources = `<p>Some content</p>
+<img src=":/${resource1.id}" alt="test image" />
+<a href=":/${resource2.id}">Download PDF</a>`;
+
+			await Note.save({ id: note.id, body: bodyWithHtmlResources });
+			await service.collectRevisions();
+
+			const revisions = await Revision.allByType(BaseModel.TYPE_NOTE, note.id);
+			expect(revisions.length).toBe(1);
+
+			const revNote = await service.revisionNote(revisions, 0);
+			expect(revNote.body).toContain(resource1.id);
+			expect(revNote.body).toContain(resource2.id);
+
+			const linkedResourceIds = await Note.linkedResourceIds(revNote.body);
+			expect(linkedResourceIds).toContain(resource1.id);
+			expect(linkedResourceIds).toContain(resource2.id);
+		});
+
+		it('linkedItemIds should extract :/resourceId from markdown and html formats', () => {
+			const resourceId1 = '06894e83b8f84d3d8cbe0f1587f9e226';
+			const resourceId2 = '1234567890abcdef1234567890abcdef';
+
+			const testCases = [
+				{ body: `![](:/${resourceId1})`, expected: [resourceId1] },
+				{ body: `[link](:/${resourceId1})`, expected: [resourceId1] },
+				{ body: `[link](:/${resourceId1} "title")`, expected: [resourceId1] },
+				{ body: `<img src=":/${resourceId1}"/>`, expected: [resourceId1] },
+				{ body: `<img src=':/${resourceId1}' />`, expected: [resourceId1] },
+				{ body: `<a href=":/${resourceId1}">text</a>`, expected: [resourceId1] },
+				{ body: `![](:/${resourceId1}) ![](:/${resourceId2})`, expected: [resourceId1, resourceId2] },
+				{ body: `No resources here`, expected: [] },
+				{ body: `Short text`, expected: [] },
+			];
+
+			for (const tc of testCases) {
+				const actual = Note.linkedItemIds(tc.body);
+				expect(ArrayUtils.contentEquals(actual, tc.expected)).toBe(true);
+			}
+		});
+	});
 });
